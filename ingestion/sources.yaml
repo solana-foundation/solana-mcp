@@ -123,6 +123,18 @@ sources:
       - https://solana.com/docs/tools/surfpool
     url_include: [/docs/tools/surfpool]
 
+  - id: aristotle-docs
+    name: Aristotle by Harmonic Docs
+    kind: web
+    enabled: true
+    sections: [testing, tooling]
+    use_cases: "Formal verification of Rust smart contracts and Solana programs, machine-checked Lean proofs, proving absence of undefined behavior and functional correctness, refuted properties with counterexamples, verification boundary and assumptions, specifying properties in English, Aristotle MCP server and CLI, CI integration, API"
+    primary_url: https://aristotle.harmonic.fun/docs/overview
+    sitemaps: [https://aristotle.harmonic.fun/sitemap.xml]
+    ingest_urls:
+      - https://aristotle.harmonic.fun/docs/mcp
+    url_include: [/docs/]
+
   - id: solana-mobile-docs
     name: Solana Mobile Docs
     kind: web
