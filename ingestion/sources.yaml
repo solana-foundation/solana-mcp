@@ -1385,6 +1385,15 @@ sources:
     primary_url: https://github.com/Bonfida/token-vesting
     github: { owner: Bonfida, repo: token-vesting, include_readmes: true, include_source_code: true }
 
+  - id: gh-vector
+    name: GitHub blueshift-gg/vector
+    kind: github
+    enabled: true
+    sections: [programs, wallets, clients]
+    use_cases: "Vector offchain transaction signing without durable nonces, post-quantum signatures on Solana (Falcon-512, Hawk-512, ML-DSA-44, Winternitz, XMSS), Ed25519/secp256k1/EIP-191 Ethereum signer accounts, hashchain nonce, instructions sysvar digest verification, relayer passthrough CPI"
+    primary_url: https://github.com/blueshift-gg/vector
+    github: { owner: blueshift-gg, repo: vector, include_readmes: true, include_source_code: true }
+
   # --- Community Q&A (LARGE, gated off by default) ---
   - id: solana-stackexchange
     name: Solana Stackexchange
