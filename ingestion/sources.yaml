@@ -135,6 +135,20 @@ sources:
       - https://aristotle.harmonic.fun/docs/mcp
     url_include: [/docs/]
 
+  - id: solana-post-quantum
+    name: Solana Post-Quantum Roadmap (Solana Foundation and Anza)
+    kind: web
+    enabled: true
+    sections: [core]
+    use_cases: "Solana post-quantum roadmap, quantum readiness, quantum computing threat to Ed25519, March 2027 post-quantum asset security, Falcon-512 transaction signatures, PQ key registry, Quantumglow post-quantum consensus, Ax hash-based votes, ML-KEM validator connections, Winternitz vault, SIMD-0296 and SIMD-0385 larger transactions, SIMD-0461 Falcon syscall"
+    primary_url: https://solana.com/news/solana-is-going-post-quantum
+    ingest_urls:
+      - https://solana.com/news/solana-is-going-post-quantum
+      - https://solana.com/news/quantum-readiness
+      - https://www.anza.xyz/blog/solanas-post-quantum-path-in-the-ai-era
+      - https://www.anza.xyz/blog/securing-solana-against-a-powerful-quantum-adversary
+      - https://www.anza.xyz/blog/quantumglow-will-solana%E2%80%99s-performance-survive-quantum-computing
+
   - id: solana-mobile-docs
     name: Solana Mobile Docs
     kind: web
@@ -1384,6 +1398,15 @@ sources:
     use_cases: "Bonfida token vesting program, time-locked token release schedules"
     primary_url: https://github.com/Bonfida/token-vesting
     github: { owner: Bonfida, repo: token-vesting, include_readmes: true, include_source_code: true }
+
+  - id: gh-vector
+    name: GitHub blueshift-gg/vector
+    kind: github
+    enabled: true
+    sections: [programs, wallets, clients]
+    use_cases: "Vector offchain transaction signing without durable nonces, post-quantum signatures on Solana (Falcon-512, Hawk-512, ML-DSA-44, Winternitz, XMSS), Ed25519/secp256k1/EIP-191 Ethereum signer accounts, hashchain nonce, instructions sysvar digest verification, relayer passthrough CPI"
+    primary_url: https://github.com/blueshift-gg/vector
+    github: { owner: blueshift-gg, repo: vector, include_readmes: true, include_source_code: true }
 
   # --- Community Q&A (LARGE, gated off by default) ---
   - id: solana-stackexchange
