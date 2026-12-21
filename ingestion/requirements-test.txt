@@ -6,8 +6,7 @@ h11==0.16.0
 httpcore==1.0.9
 httpx==0.29.0
 idna==3.22
-importlib_metadata==10.2.0
-lazy-importer==0.1.0
+importlib_metadata==10.1.0
 markdown-it-py==4.4.0
 mdurl==0.1.2
 py4j==0.10.9.9
