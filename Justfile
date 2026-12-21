@@ -9,10 +9,6 @@ fmt:
 test:
     pnpm test
 
-# Needs Java 17+ and ingestion/requirements-test.txt installed.
-ingestion-test:
-    python3 ingestion/test_ingestion.py -v
-
 # Run the 50-question benchmark against `url`, comparing with prod.
 eval url name="mine":
     pnpm dlx tsx eval/run.ts --endpoint prod=https://mcp.solana.com/mcp --endpoint {{name}}={{url}}
