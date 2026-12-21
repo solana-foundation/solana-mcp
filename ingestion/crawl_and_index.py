@@ -25,6 +25,7 @@ import re
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -39,6 +40,7 @@ from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 
 from pyspark.sql import Row
+from pyspark.sql.functions import col, lit
 from pyspark.sql.types import (
     ArrayType, StringType, StructField, StructType, TimestampType,
 )
@@ -125,9 +127,10 @@ class Chunk:
     content_hash: str
     fetched_at: datetime
     updated_at: datetime
+    reconcile_page: bool = False
 
     def as_row(self) -> Row:
-        return Row(**self.__dict__)
+        return Row(**{name: getattr(self, name) for name in CHUNK_SCHEMA.fieldNames()})
 
 # COMMAND ----------
 
@@ -252,13 +255,34 @@ def fetch_sitemap(client: httpx.Client, sitemap_url: str) -> list[str]:
             urls.append(loc)
     return urls
 
-def extract_article(html: str) -> tuple[str, str]:
-    """Return (title, markdown-ish text) from HTML."""
+def is_complete_html(html: str, soup: BeautifulSoup) -> bool:
+    # BeautifulSoup closes truncated tags itself, so count close tags in the raw HTML.
+    if not re.search(r"</body\s*>\s*</html\s*>\s*$", html, re.I) or len(soup.find_all("main")) != 1:
+        return False
+    opened = Counter(t.name for t in soup.find_all() if not t.can_be_empty_element)
+    for name, n in opened.items():
+        tag = re.escape(name)
+        closed = len(re.findall(rf"</{tag}\s*>", html, re.I)) + len(re.findall(rf"<{tag}\b[^>]*/>", html, re.I))
+        if closed < n:
+            return False
+    return True
+
+def extract_article(html: str, validate: bool = False, content_selector: Optional[str] = None) -> tuple[str, str]:
+    """Return (title, markdown-ish text) from HTML. With validate, return ("", "") for an incomplete page."""
     soup = BeautifulSoup(html, "html.parser")
+    if validate and not is_complete_html(html, soup):
+        return "", ""
     for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript"]):
         tag.decompose()
     title = (soup.title.string.strip() if soup.title and soup.title.string else "") or ""
     main = soup.find("main") or soup.find("article") or soup.body or soup
+    if validate:
+        if not title:
+            return "", ""
+        if content_selector:
+            matches = main.select(content_selector)
+            if len(matches) != 1 or not matches[0].get_text(strip=True):
+                return "", ""
     text = main.get_text("\n", strip=True)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return title, text
@@ -304,6 +328,7 @@ def crawl_web(source: dict, client: httpx.Client, now: datetime) -> list[Chunk]:
     includes = source.get("url_include") or []
     excludes = source.get("url_exclude") or []
     skip_locales = source.get("skip_locales", True)
+    reconcile = source.get("reconcile", False)
 
     def accept(url: str) -> bool:
         if not url_matches_include(url, includes):
@@ -373,10 +398,22 @@ def crawl_web(source: dict, client: httpx.Client, now: datetime) -> list[Chunk]:
             if r.status_code != 200:
                 continue
             ctype = r.headers.get("content-type", "")
-            if "text/html" not in ctype:
+            if reconcile:
+                if ctype.partition(";")[0].strip().lower() != "text/html" or "content-range" in r.headers:
+                    continue
+                if not accept(str(r.url)) or any(h.status_code not in (301, 308) for h in r.history):
+                    continue
+            elif "text/html" not in ctype:
                 continue
-            title, text = extract_article(r.text)
-            chunks.extend(chunks_from_markdown(source_id, u, title, text, now))
+            title, text = extract_article(r.text, reconcile, source.get("content_selector"))
+            if reconcile and not text:
+                log.warning("skipping incomplete page %s", u)
+                continue
+            page = chunks_from_markdown(source_id, u, title, text, now)
+            if reconcile and normalize_url(str(r.url)) == u:
+                for chunk in page:
+                    chunk.reconcile_page = True
+            chunks.extend(page)
         except httpx.HTTPError as e:
             log.warning("fetch %s failed: %s", u, e)
         time.sleep(0.1)  # light throttle
@@ -590,6 +627,16 @@ log.info("df row count: %d", df.count())
 # COMMAND ----------
 
 target = DeltaTable.forName(spark, TARGET_TABLE)
+refreshed: dict[str, set[str]] = {}
+for c in chunks:
+    if c.reconcile_page:
+        refreshed.setdefault(c.source_id, set()).add(c.url)
+retire = lit(False)
+for source_id, urls in refreshed.items():
+    retire = retire | ((col("t.source_id") == source_id) & col("t.url").isin(list(urls)))
+stale = target.toDF().alias("t").where(retire).join(df.select("id"), "id", "left_anti").count()
+log.info("retiring %d stale rows", stale)
+
 (target.alias("t")
     .merge(df.alias("s"), "t.id = s.id")
     .whenMatchedUpdate(
@@ -604,6 +651,7 @@ target = DeltaTable.forName(spark, TARGET_TABLE)
         },
     )
     .whenNotMatchedInsertAll()
+    .whenNotMatchedBySourceDelete(condition=retire)
     .execute())
 
 post = spark.sql(f"SELECT count(*) AS n FROM {TARGET_TABLE}").collect()[0]["n"]

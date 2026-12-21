@@ -13,6 +13,12 @@
 # url_exclude: optional list of case-insensitive substrings. A URL that contains
 #   any of them is dropped. Applies to web and github sources (for github, the
 #   URL is the file's blob URL, so repo paths like `legacy/` work).
+# reconcile: optional, web only. When true, a page fetched directly (200,
+#   text/html, only 301/308 redirects back to the same URL) that passes the
+#   completeness checks replaces all of its earlier chunks. Pages that fail the
+#   checks are skipped, so their earlier chunks stay.
+# content_selector: optional CSS selector, web only, requires reconcile: true.
+#   A reconciled page must contain exactly one match inside <main>, with text.
 #
 # sections: list of taxonomy tags. Surfaces the source in `list_sections`
 #   under each tag. Multi-tag is first-class (e.g. anchor → [frameworks,
@@ -60,6 +66,8 @@ sources:
       - https://solana.com/docs
       - https://solana.com/upgrades
     url_include: [/docs, /developers, /upgrades]
+    reconcile: true
+    content_selector: "div#content.mdx-content"
 
   - id: anchor-docs
     name: Solana > Anchor Docs
