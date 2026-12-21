@@ -39,6 +39,7 @@ from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 
 from pyspark.sql import Row
+from pyspark.sql.functions import broadcast, lit
 from pyspark.sql.types import (
     ArrayType, StringType, StructField, StructType, TimestampType,
 )
@@ -125,9 +126,10 @@ class Chunk:
     content_hash: str
     fetched_at: datetime
     updated_at: datetime
+    reconcile_page: bool = False
 
     def as_row(self) -> Row:
-        return Row(**self.__dict__)
+        return Row(**{name: getattr(self, name) for name in CHUNK_SCHEMA.fieldNames()})
 
 # COMMAND ----------
 
@@ -252,13 +254,32 @@ def fetch_sitemap(client: httpx.Client, sitemap_url: str) -> list[str]:
             urls.append(loc)
     return urls
 
-def extract_article(html: str) -> tuple[str, str]:
-    """Return (title, markdown-ish text) from HTML."""
+def extract_article(html: str, docs_path: Optional[str] = None) -> tuple[str, str]:
+    """Extract article text, requiring a matching MDX page when docs_path is set."""
     soup = BeautifulSoup(html, "html.parser")
+    if docs_path:
+        # BeautifulSoup closes truncated tags. Check the original response
+        # before trusting a replacement from the Solana docs template.
+        if (
+            not re.search(r"</body\s*>\s*</html\s*>\s*$", html, re.I)
+            or "</main>" not in html
+            or html.count("</div>") < len(soup.find_all("div"))
+            or len(soup.find_all("main")) != 1
+        ):
+            return "", ""
     for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript"]):
         tag.decompose()
     title = (soup.title.string.strip() if soup.title and soup.title.string else "") or ""
     main = soup.find("main") or soup.find("article") or soup.body or soup
+    if docs_path:
+        articles = soup.select("#content, .mdx-content, [data-page-href]")
+        if (
+            not title or len(articles) != 1
+            or articles[0] is not main.select_one("div#content.mdx-content")
+            or articles[0].get("data-page-href") != docs_path
+            or not articles[0].get_text(strip=True)
+        ):
+            return "", ""
     text = main.get_text("\n", strip=True)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return title, text
@@ -373,10 +394,28 @@ def crawl_web(source: dict, client: httpx.Client, now: datetime) -> list[Chunk]:
             if r.status_code != 200:
                 continue
             ctype = r.headers.get("content-type", "")
-            if "text/html" not in ctype:
+            docs_path = None
+            if source_id == "solana-docs":
+                if ctype.partition(";")[0].strip().lower() != "text/html" or "content-range" in r.headers:
+                    continue
+                if r.url.host != "solana.com" or not accept(str(r.url)):
+                    continue
+                if any(h.status_code not in (301, 308) for h in r.history):
+                    continue
+                path = r.url.path.rstrip("/")
+                if re.match(r"^/developers/(docs|cookbook)(/|$)", path):
+                    docs_path = path
+            elif "text/html" not in ctype:
                 continue
-            title, text = extract_article(r.text)
-            chunks.extend(chunks_from_markdown(source_id, u, title, text, now))
+            title, text = extract_article(r.text, docs_path)
+            if docs_path and not text:
+                log.warning("skipping incomplete or mismatched docs page %s", u)
+            page = chunks_from_markdown(source_id, u, title, text, now)
+            # A redirect can supply text, but cannot retire the requested page.
+            if docs_path and normalize_url(str(r.url)) == u:
+                for chunk in page:
+                    chunk.reconcile_page = True
+            chunks.extend(page)
         except httpx.HTTPError as e:
             log.warning("fetch %s failed: %s", u, e)
         time.sleep(0.1)  # light throttle
@@ -571,6 +610,8 @@ def crawl_all(now: datetime) -> list[Chunk]:
 
 # COMMAND ----------
 
+target = DeltaTable.forName(spark, TARGET_TABLE)
+start_version = target.history(1).first()["version"]
 now = datetime.now(timezone.utc)
 chunks = crawl_all(now)
 log.info("total chunks: %d", len(chunks))
@@ -589,11 +630,26 @@ log.info("df row count: %d", df.count())
 
 # COMMAND ----------
 
-target = DeltaTable.forName(spark, TARGET_TABLE)
+pages = {(c.source_id, c.url) for c in chunks if c.reconcile_page}
+changes = df.withColumn("retire", lit(False))
+if pages:
+    # Only retire IDs present before the crawl. A failed or skipped page
+    # never appears in refreshed, even on a partial source run.
+    if target.history(1).first()["version"] != start_version:
+        raise RuntimeError("target table changed during crawl; rerun ingestion")
+    refreshed = spark.createDataFrame(list(pages), ["source_id", "url"])
+    previous = spark.read.option("versionAsOf", start_version).table(TARGET_TABLE)
+    obsolete = (previous.select("source_id", "url", "id")
+        .join(broadcast(refreshed), ["source_id", "url"], "left_semi")
+        .join(df.select("id"), "id", "left_anti")
+        .distinct())
+    changes = changes.unionByName(obsolete.withColumn("retire", lit(True)), allowMissingColumns=True)
+
 (target.alias("t")
-    .merge(df.alias("s"), "t.id = s.id")
+    .merge(changes.alias("s"), "t.id = s.id")
+    .whenMatchedDelete(condition="s.retire AND t.source_id = s.source_id AND t.url = s.url")
     .whenMatchedUpdate(
-        condition="t.content_hash <> s.content_hash",
+        condition="NOT s.retire AND t.content_hash <> s.content_hash",
         set={
             "content": "s.content",
             "content_hash": "s.content_hash",
@@ -603,7 +659,10 @@ target = DeltaTable.forName(spark, TARGET_TABLE)
             "updated_at": "s.updated_at",
         },
     )
-    .whenNotMatchedInsertAll()
+    .whenNotMatchedInsert(
+        condition="NOT s.retire",
+        values={name: f"s.{name}" for name in CHUNK_SCHEMA.fieldNames()},
+    )
     .execute())
 
 post = spark.sql(f"SELECT count(*) AS n FROM {TARGET_TABLE}").collect()[0]["n"]
