@@ -55,6 +55,18 @@ function validateEntry(entry, idx) {
     }
     if (urlKeys.length === 0) fail(`${where}: web source needs start_urls, sitemaps, or ingest_urls`);
   }
+  if (entry.reconcile !== undefined && typeof entry.reconcile !== "boolean") {
+    fail(`${where}: reconcile must be boolean`);
+  }
+  if (entry.content_selector !== undefined && !isFilledString(entry.content_selector)) {
+    fail(`${where}: content_selector must be a non-empty string`);
+  }
+  for (const key of ["reconcile", "content_selector"]) {
+    if (entry[key] !== undefined && entry.kind !== "web") fail(`${where}: ${key} is only valid on kind: web`);
+  }
+  if (entry.content_selector !== undefined && entry.reconcile !== true) {
+    fail(`${where}: content_selector requires reconcile: true`);
+  }
   if (entry.kind === "github") {
     if (!isFilledString(entry.github?.owner) || !isFilledString(entry.github?.repo)) {
       fail(`${where}: github source needs github: { owner, repo }`);
